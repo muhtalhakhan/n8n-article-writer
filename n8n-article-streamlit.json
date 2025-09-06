@@ -1,0 +1,232 @@
+{
+  "name": "n8n-article-streamlit",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "article-generator",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "78aab852-5431-4325-abb6-2a4c5a987ea0",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -1456,
+        144
+      ],
+      "webhookId": "article-generator"
+    },
+    {
+      "parameters": {
+        "url": "https://newsapi.org/v2/everything",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{$json.body.topic}}"
+            },
+            {
+              "name": "sortBy",
+              "value": "publishedAt"
+            },
+            {
+              "name": "language",
+              "value": "en"
+            },
+            {
+              "name": "pageSize",
+              "value": "15"
+            },
+            {
+              "name": "searchIn",
+              "value": "title,description,content"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7ab5ae8e-3275-471f-984d-0e2b52b0d17c",
+      "name": "Research Sources",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        -1168,
+        144
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "fQmR6Vm6WHTQyfh5",
+          "name": "Header Auth account"
+        },
+        "httpBearerAuth": {
+          "id": "oUZ2JLVhFsqQGFtU",
+          "name": "Bearer Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process and merge research data from multiple sources\nconst allItems = $input.all();\nlet newsArticles = [];\nlet wikipediaData = null;\n\n// Process each input\nfor (let item of allItems) {\n  if (item.json && item.json.articles && Array.isArray(item.json.articles)) {\n    // News API data\n    for (let article of item.json.articles) {\n      if (article && article.title && article.description) {\n        newsArticles.push({\n          title: article.title,\n          description: article.description,\n          content: article.content ? article.content.substring(0, 500) : article.description,\n          url: article.url || 'No URL available',\n          source: article.source ? article.source.name : 'Unknown source',\n          publishedAt: article.publishedAt || 'Unknown date'\n        });\n      }\n    }\n  } else if (item.json && Array.isArray(item.json) && item.json.length >= 3) {\n    // Wikipedia data - format: [query, titles, descriptions, urls]\n    wikipediaData = {\n      titles: item.json[1] || [],\n      descriptions: item.json[2] || [],\n      urls: item.json[3] || []\n    };\n  }\n}\n\n// Sort news articles by date (newest first)\nnewsArticles.sort((a, b) => {\n  const dateA = new Date(a.publishedAt);\n  const dateB = new Date(b.publishedAt);\n  return dateB - dateA;\n});\n\n// Take top 8 most relevant articles\nnewsArticles = newsArticles.slice(0, 8);\n\n// Get webhook data for context\nconst webhookItem = $('Webhook').item;\nconst webhookData = webhookItem ? webhookItem.json.body : {};\n\n// Build sources text for prompt\nlet sourcesText = 'News Articles:\\n';\nnewsArticles.forEach((article, index) => {\n  sourcesText += `${index + 1}. ${article.title} (${article.source})\\n   ${article.description}\\n   Published: ${article.publishedAt}\\n\\n`;\n});\n\nif (wikipediaData && wikipediaData.titles && wikipediaData.titles.length > 0) {\n  sourcesText += 'Wikipedia References:\\n';\n  wikipediaData.titles.forEach((title, index) => {\n    sourcesText += `• ${title}: ${wikipediaData.descriptions[index] || 'No description available'}\\n`;\n  });\n}\n\nreturn [{\n  json: {\n    topic: webhookData.topic || 'Unknown topic',\n    article_length: webhookData.article_length || 'Medium (800-1200 words)',\n    writing_style: webhookData.writing_style || 'Professional',\n    target_audience: webhookData.target_audience || 'General Public',\n    sources_text: sourcesText,\n    sources_count: newsArticles.length + (wikipediaData ? wikipediaData.titles.length : 0)\n  }\n}];"
+      },
+      "id": "6a2544a4-44f8-4371-888c-b092f853a395",
+      "name": "Process Research",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the input from the OpenAI node\nconst input = $input.first();\n\n// --- START NEW CODE FOR OPENAI ---\n\n// Check for the expected structure from the OpenAI API\nif (!input || !input.json || !input.json.message || !input.json.message.content) {\n  return [{\n    json: {\n      error: 'Invalid response structure from OpenAI API',\n      article: 'Error: Could not parse generated content',\n      word_count: 0,\n      reading_time: 0,\n      sources_used: 0,\n      debug_response: JSON.stringify(input, null, 2)\n    }\n  }];\n}\n\n// Extract the generated article text\nconst articleContent = input.json.message.content || 'No content generated';\n\n// --- END NEW CODE FOR OPENAI ---\n\n\n// Calculate statistics (This part remains the same)\nconst words = articleContent.split(/\\s+/).filter(word => word.length > 0).length;\nconst readingTime = Math.ceil(words / 200); // Average reading speed\n\n// Extract sections for better formatting\nconst sections = (articleContent.match(/\\n##/g) || []).length;\n\n// Get research data from the \"Process Research\" node\nconst researchItem = $('Process Research').item;\nconst researchData = researchItem ? researchItem.json : {};\n\n// Return the final formatted JSON\nreturn [{\n  json: {\n    article: articleContent,\n    word_count: words,\n    reading_time: readingTime,\n    sections: Math.max(sections, 1),\n    sources_used: researchData.sources_count || 0,\n    topic: researchData.topic || 'Unknown topic',\n    style: researchData.writing_style || 'Professional',\n    audience: researchData.target_audience || 'General Public',\n    generated_at: new Date().toISOString(),\n    ai_model: 'OpenAI GPT-4o' // Updated AI model name\n  }\n}];"
+      },
+      "id": "f985b8da-4b4f-4eca-a161-2719cf93ffb0",
+      "name": "Format Article",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -320,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": {
+          "success": true,
+          "article": "={{$json.article}}",
+          "metadata": {
+            "topic": "={{$json.topic}}",
+            "word_count": "={{$json.word_count}}",
+            "reading_time": "={{$json.reading_time}}",
+            "sections": "={{$json.sections}}",
+            "sources_used": "={{$json.sources_used}}",
+            "writing_style": "={{$json.style}}",
+            "target_audience": "={{$json.audience}}",
+            "generated_at": "={{$json.generated_at}}",
+            "ai_model": "={{$json.ai_model}}"
+          },
+          "word_count": "={{$json.word_count}}",
+          "reading_time": "={{$json.reading_time}}",
+          "sources_used": "={{$json.sources_used}}"
+        },
+        "options": {}
+      },
+      "id": "ed2de02f-0689-40aa-be79-ee8bc9f97251",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        -16,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o",
+          "mode": "list",
+          "cachedResultName": "GPT-4O"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a professional article writer and researcher. Create a high-quality, well-researched article based on the provided sources and specifications.\n\nWrite a comprehensive article about '{{ $('Process Research').item.json.topic }}' with the following specifications:\n\n## Article Requirements:\n- **Length:** {{ $('Process Research').item.json.article_length }}\n- **Writing Style:** {{ $('Process Research').item.json.writing_style }}\n- **Target Audience:** {{ $('Process Research').item.json.target_audience }}\n\n---\n\n## Research Sources:\n{{ $('Process Research').item.json.sources_text }}\n\n---\n\n## Instructions:\n1.  **Headline:** Create a compelling headline.\n2.  **Introduction:** Write an engaging introduction that hooks the reader.\n3.  **Structure:** Organize the article into well-defined main sections with clear subheadings. Use proper markdown for formatting.\n4.  **Content:** Use the provided \"Research Sources\" to build the article. Ensure the information is accurate and flows logically.\n5.  **Conclusion:** End with a strong conclusion that summarizes the key takeaways.\n6.  **Style:** Maintain the specified writing style and tone for the target audience throughout the article.\n\nPlease create the complete, publication-ready article now."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        -672,
+        144
+      ],
+      "id": "d621eb76-ab51-4cf7-bf38-18333693b25c",
+      "name": "Message a model",
+      "credentials": {
+        "openAiApi": {
+          "id": "ZKJ4GS8Hl7msV0GG",
+          "name": "OpenAi account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Research Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research Sources": {
+      "main": [
+        [
+          {
+            "node": "Process Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Research": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Article": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Format Article",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "0c7333bc-44e2-4caf-aa68-bf8377a0e7c0",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "554d068c6f54d717f16915109ac230ef1b271340e2eca46c33e159b59b4416b1"
+  },
+  "id": "XHCorItR6agJWJ4w",
+  "tags": []
+}
